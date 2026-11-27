@@ -270,6 +270,7 @@ class MainActivity : ComponentActivity() {
         audio.shutdown()
         memory.close()   // late frames are ignored after this (SpatialMemory checks `closed`)
         // Keep the network up through a screen rotation so the Pi doesn't drop off it
+        detector.close()
         if (!isChangingConfigurations) PhoneHotspot.stop()
     }
 }

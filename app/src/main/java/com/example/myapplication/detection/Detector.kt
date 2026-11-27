@@ -12,12 +12,16 @@ import java.nio.channels.FileChannel
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.util.Log
+import org.tensorflow.lite.gpu.CompatibilityList
+import org.tensorflow.lite.gpu.GpuDelegate
 
 class Detector(context: Context) {
     private val interpreter: Interpreter
     private val labels: List<String>
     private val inputSize: Int
     private var channelsFirst = false
+    private var gpuDelegate: GpuDelegate? = null
 
     init {
         val model = loadModel(context, "yolov8n.tflite")
@@ -27,6 +31,32 @@ class Detector(context: Context) {
         val inShape = interpreter.getInputTensor(0).shape()
         channelsFirst = inShape[1] == 3
         inputSize = if (channelsFirst) inShape[2] else inShape[1]
+    }
+
+    private fun buildInterpreter(model: MappedByteBuffer): Interpreter {
+        val compat = CompatibilityList()
+        return if (compat.isDelegateSupportedOnThisDevice) {
+            try {
+                val delegate = GpuDelegate(compat.bestOptionsForThisDevice)
+                gpuDelegate = delegate
+                val gpuInterpreter = Interpreter(model, Interpreter.Options().addDelegate(delegate))
+                Log.d("SVA_FPS", "Using GPU")
+                gpuInterpreter
+            } catch (e: Exception) {
+                Log.d("SVA_FPS", "GPU failed, using CPU: ${e.message}")
+                gpuDelegate?.close(); gpuDelegate = null
+                Interpreter(model, Interpreter.Options().setNumThreads(6))
+            }
+        } else {
+            Log.d("SVA_FPS", "GPU not supported, using CPU")
+            Interpreter(model, Interpreter.Options().setNumThreads(6))
+        }
+    }
+
+    fun close() {
+        interpreter.close()
+        gpuDelegate?.close()
+        gpuDelegate = null
     }
 
     private fun loadModel(context: Context, name: String): MappedByteBuffer {
