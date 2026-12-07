@@ -21,6 +21,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.example.myapplication.audio.AudioFeedback
 import com.example.myapplication.detection.Detector
+import com.example.myapplication.hazard.HazardDetector
 import com.example.myapplication.memory.SpatialMemory
 import com.example.myapplication.overlay.OverlayView
 import com.example.myapplication.pi.PhoneHotspot
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var hotspotText: TextView
 
     private lateinit var detector: Detector
+    private val hazards = HazardDetector()
     private lateinit var audio: AudioFeedback
     private lateinit var memory: SpatialMemory
     private lateinit var piCamera: PiCameraSource
@@ -124,11 +126,15 @@ class MainActivity : ComponentActivity() {
 
             // 2. Depth estimation goes here later
 
-            // 3. Draw on screen
-            piView.post { piView.setImageBitmap(bitmap) }
-            overlay.setResults(results, bitmap.width, bitmap.height)
+            // 3. Hazard evaluation (FR-07): tiered by how soon each hazard reaches the user
+            val hazard = hazards.check(results)
 
-            // 4. Audio feedback
+            // 4. Draw on screen (hazards in red)
+            piView.post { piView.setImageBitmap(bitmap) }
+            overlay.setResults(results, bitmap.width, bitmap.height, hazard.flagged)
+
+            // 5. Audio: a hazard warning interrupts everything (FR-09), then normal hints
+            if (audio.speakHazards(hazard)) hazards.markWarned(hazard)
             audio.update(results)
         }
     }

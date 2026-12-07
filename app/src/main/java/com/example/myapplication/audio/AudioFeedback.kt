@@ -1,10 +1,13 @@
 package com.example.myapplication.audio
 
 import android.content.Context
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.example.myapplication.detection.Detection
+import com.example.myapplication.hazard.HazardResult
 import java.util.Locale
 
 class AudioFeedback(context: Context) {
@@ -14,6 +17,10 @@ class AudioFeedback(context: Context) {
 
     // true from the moment we start a sentence until Android says it finished
     @Volatile private var speaking = false
+
+    // true while a hazard warning is playing, and its tier (1 = most urgent)
+    @Volatile private var hazardPlaying = false
+    @Volatile private var hazardTier = 99
 
     private val tts: TextToSpeech = TextToSpeech(context) { status ->
         if (status == TextToSpeech.SUCCESS) {
@@ -29,9 +36,9 @@ class AudioFeedback(context: Context) {
         // Android tells us when each sentence starts and ends
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) { speaking = true }
-            override fun onDone(utteranceId: String?) { speaking = false }
+            override fun onDone(utteranceId: String?) { speaking = false; hazardPlaying = false }
             @Deprecated("Deprecated in Java")
-            override fun onError(utteranceId: String?) { speaking = false }
+            override fun onError(utteranceId: String?) { speaking = false; hazardPlaying = false }
         })
     }
 
@@ -126,7 +133,38 @@ class AudioFeedback(context: Context) {
         tts.speak(text, TextToSpeech.QUEUE_ADD, null, "sva_status_${System.currentTimeMillis()}")
     }
 
+    // Short beep in front of a hazard warning: two-tone for imminent, single for approaching
+    private val beep: ToneGenerator? =
+        try { ToneGenerator(AudioManager.STREAM_MUSIC, 90) } catch (e: RuntimeException) { null }
+
+    /**
+     * Speaks a hazard warning (FR-09). Unlike object hints it cuts off the current sentence and
+     * skips the queue. A hazard warning that is already playing is only cut off by a MORE urgent
+     * one (lower tier). Returns true if the warning was spoken.
+     */
+    fun speakHazards(result: HazardResult): Boolean {
+        val text = result.sentence ?: return false
+        if (!ready) return false
+        if (hazardPlaying && result.topTier >= hazardTier) return false
+        val now = System.currentTimeMillis()
+        beep?.startTone(
+            if (result.topTier == 1) ToneGenerator.TONE_PROP_BEEP2 else ToneGenerator.TONE_PROP_BEEP, 150
+        )
+        speaking = true
+        hazardPlaying = true
+        hazardTier = result.topTier
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "sva_hazard_$now")   // FLUSH = interrupt
+        // The normal "dog ahead" hint is not needed right after the warning
+        for (h in result.toAnnounce) {
+            waiting.remove(h.label)
+            lastSpoken[h.label] = now
+            lastSeen[h.label] = now
+        }
+        return true
+    }
+
     fun shutdown() {
+        beep?.release()
         tts.stop()
         tts.shutdown()
     }
